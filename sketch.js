@@ -3,6 +3,7 @@
 // WASD / 方向鍵：移動 | 滑鼠拖曳：旋轉視角 | 空白鍵/E：互動與對話
 // 靠近路人右鍵：自由搏擊（連點左鍵攻擊，打贏飄在身後）
 // 游泳逾10秒：溺斃效果 -> 寵物騎水上摩托車救援上岸
+// 五格互動任務 + 全部完成特效獎勵
 // ==========================================
 
 let hud;
@@ -21,7 +22,7 @@ let cycleTimer = DAY_CYCLE_SECONDS;
 const WEATHER_MODES = ['sunny', 'rain', 'mist'];
 let weatherIndex = 0;
 
-const SWIM_DROWN_SECONDS = 10; // 游泳超過 10 秒觸發溺斃
+const SWIM_DROWN_SECONDS = 10;
 
 const C = {
   waterSunny: '#8fd3e0',
@@ -64,6 +65,7 @@ let cyclists = [];
 let crashSparks = [];
 let swimRipples = [];
 let drownBubbles = [];
+let rewardParticles = [];
 
 let walkRects = [];
 let blockRects = [];
@@ -92,7 +94,6 @@ let player = {
   stunTimer: 0
 };
 
-// 寵物設定：橘貓「橘皮」＋ 水上摩托車救援狀態
 let pet = {
   name: "橘皮",
   x: 1.1,
@@ -103,10 +104,9 @@ let pet = {
   stripe: '#b95d00',
   isSwimming: false,
   hasJetski: false,
-  rescuePhase: 'idle' // 'idle' | 'rushing' | 'returning'
+  rescuePhase: 'idle'
 };
 
-// 自由搏擊狀態
 let fightState = {
   active: false,
   target: null,
@@ -116,6 +116,17 @@ let fightState = {
   clickCount: 0,
   hitFlash: 0
 };
+
+// 五格互動任務系統
+let quests = [
+  { id: 1, title: "跟老師拿泳衣", hint: "靠近陳教授或林老師按 [空白鍵]", done: false },
+  { id: 2, title: "下水游泳體驗", hint: "到水邊按 [空白鍵] 下水游泳", done: false },
+  { id: 3, title: "搏擊打贏路人", hint: "靠近路人按 [右鍵] 開戰，連點 [左鍵] 獲勝", done: false },
+  { id: 4, title: "借書或長椅休息", hint: "到圖書館借書或坐長椅按 [空白鍵]", done: false },
+  { id: 5, title: "運動場踢球/探索", hint: "到運動場踢球或探索校門／廣場", done: false }
+];
+let allQuestsRewarded = false;
+let rewardBannerTimer = 0;
 
 let state = {
   isSitting: false,
@@ -133,6 +144,51 @@ let state = {
   nearestInteractable: null,
   shakeTimer: 0
 };
+
+function completeQuest(questId) {
+  const q = quests.find(item => item.id === questId);
+  if (q && !q.done) {
+    q.done = true;
+    checkAllQuestsCompleted();
+  }
+}
+
+function getCompletedQuestCount() {
+  return quests.filter(q => q.done).length;
+}
+
+function checkAllQuestsCompleted() {
+  if (!allQuestsRewarded && quests.every(q => q.done)) {
+    allQuestsRewarded = true;
+    rewardBannerTimer = 7.0;
+    state.shakeTimer = 0.55;
+    spawnRewardBurst();
+    state.dialogBox = {
+      title: "🎉 五格任務全數完成！特效獎勵啟動！",
+      text: "恭喜解鎖【淡江傳奇光環】與全場慶典特效！你已完整體驗校園各項互動！",
+      timer: 7.0
+    };
+  }
+}
+
+function spawnRewardBurst() {
+  const palette = ['#ffd166', '#ff595e', '#4cc9f0', '#70e000', '#f72585', '#ffffff'];
+  for (let i = 0; i < 65; i++) {
+    const ang = random(TWO_PI);
+    const spd = random(3, 11);
+    rewardParticles.push({
+      x: player.x,
+      y: 1.5 + random(0, 2.5),
+      z: player.z,
+      vx: cos(ang) * spd,
+      vy: random(4, 11),
+      vz: sin(ang) * spd,
+      size: random(0.14, 0.28),
+      color: random(palette),
+      life: random(1.8, 3.2)
+    });
+  }
+}
 
 function getWeather() {
   return WEATHER_MODES[weatherIndex];
@@ -610,9 +666,10 @@ function registerFightHit() {
     ped.floatIndex = getFloatingCount();
     fightState.active = false;
     fightState.target = null;
+    completeQuest(3);
     state.dialogBox = {
       title: `🏆 搏擊勝利！${ped.name} 已被打服！`,
-      text: `${ped.name} 變成飄浮小跟班跟在你身後囉！`,
+      text: `${ped.name} 變成飄浮小跟班跟在你身後囉！（任務3完成）`,
       timer: 5
     };
   }
@@ -724,8 +781,12 @@ function draw() {
   cyclists.forEach(cy => drawCyclist(cy));
   drawPet(pet);
   drawChibi(player, state.isSitting, player.isSwimming, player.isDrowned, 0, false);
+  if (allQuestsRewarded) {
+    drawRewardAura(player.x, player.isSwimming ? -1.4 : 0, player.z);
+  }
   npcs.forEach(npc => drawChibi(npc, false, false, false, 0, npc.defeatedFloating));
   drawCrashSparks();
+  drawRewardParticles();
 
   if (isRaining()) {
     drawRain();
@@ -739,8 +800,30 @@ function draw() {
 }
 
 // ==========================================
-// 4. 3D 建築、寵物水上摩托車、溺斃氣泡、自行車與特效
+// 4. 3D 建築、獎勵光環與粒子、寵物摩托車、溺斃氣泡與自行車
 // ==========================================
+function drawRewardAura(x, y, z) {
+  push();
+  translate(x * SCALE, -(y + 0.15) * SCALE, z * SCALE);
+  rotateX(HALF_PI);
+  rotateZ(millis() * 0.002);
+  fill('#ffd166');
+  torus(1.05 * SCALE, 0.06 * SCALE, 20, 8);
+  fill('#4cc9f0');
+  torus(1.32 * SCALE, 0.04 * SCALE, 20, 8);
+  pop();
+}
+
+function drawRewardParticles() {
+  rewardParticles.forEach(rp => {
+    push();
+    translate(rp.x * SCALE, -rp.y * SCALE, rp.z * SCALE);
+    fill(rp.color);
+    sphere(rp.size * SCALE, 8, 8);
+    pop();
+  });
+}
+
 function drawBox(w, h, d, col, x, y, z) {
   push();
   translate(x * SCALE, -y * SCALE, z * SCALE);
@@ -1036,7 +1119,6 @@ function drawBall(b) {
   pop();
 }
 
-// 寵物橘貓 ＋ 救援水上摩托車
 function drawPet(p) {
   push();
   const yBase = p.hasJetski ? -1.42 : (p.isSwimming ? -1.48 : 0);
@@ -1045,7 +1127,6 @@ function drawPet(p) {
   rotateY(p.rotY);
 
   if (p.hasJetski) {
-    // 3D 水上摩托車船身
     drawBox(0.62, 0.24, 1.35, '#ff3b30', 0, 0.12, 0);
     drawBox(0.46, 0.16, 0.55, '#ffffff', 0, 0.26, 0.25);
     drawBox(0.54, 0.12, 0.12, C.dark, 0, 0.42, 0.22);
@@ -1171,7 +1252,7 @@ function drawRain() {
 }
 
 // ==========================================
-// 5. 大頭公仔角色繪製（支援出拳、溺斃與打贏飄浮身後）
+// 5. 大頭公仔角色繪製
 // ==========================================
 function drawChibi(ch, isSitting = false, isSwimming = false, isDrowned = false, floatIdx = 0, isFloatingBehind = false) {
   push();
@@ -1265,7 +1346,7 @@ function drawLimb(x, y, len, r, col, rotX) {
 }
 
 // ==========================================
-// 6. 更新迴圈：搏擊計時、飄浮跟隨、10秒溺斃與摩托車救援
+// 6. 更新迴圈
 // ==========================================
 function triggerCrashEffect(cx, cz, cyclistName) {
   state.shakeTimer = 0.45;
@@ -1299,10 +1380,11 @@ function triggerDrownAndRescue() {
   pet.hasJetski = true;
   pet.rescuePhase = 'rushing';
   state.shakeTimer = 0.5;
+  completeQuest(2);
 
   state.dialogBox = {
     title: "🫧 游泳超過 10 秒，溺斃危機！",
-    text: `你在水裡待太久溺水了！寵物「${pet.name}」騎著水上摩托車火速衝過來救你！`,
+    text: `你在水裡待太久溺水了！寵物「${pet.name}」騎著水上摩托車火速衝過來救你！（任務2完成）`,
     timer: 5.5
   };
 }
@@ -1312,8 +1394,8 @@ function updateWorld(dt) {
   if (player.stunTimer > 0) player.stunTimer = max(0, player.stunTimer - dt);
   if (player.punchAnim > 0) player.punchAnim = max(0, player.punchAnim - dt);
   if (fightState.hitFlash > 0) fightState.hitFlash = max(0, fightState.hitFlash - dt);
+  if (rewardBannerTimer > 0) rewardBannerTimer = max(0, rewardBannerTimer - dt);
 
-  // 自由搏擊倒數
   if (fightState.active) {
     fightState.timer -= dt;
     if (fightState.timer <= 0) {
@@ -1335,6 +1417,31 @@ function updateWorld(dt) {
     sp.y = max(0.08, sp.y + sp.vy * dt);
     sp.z += sp.vz * dt;
     if (sp.life <= 0) crashSparks.splice(i, 1);
+  }
+
+  for (let i = rewardParticles.length - 1; i >= 0; i--) {
+    const rp = rewardParticles[i];
+    rp.life -= dt;
+    rp.vy -= 9 * dt;
+    rp.x += rp.vx * dt;
+    rp.y = max(0.1, rp.y + rp.vy * dt);
+    rp.z += rp.vz * dt;
+    if (rp.life <= 0) rewardParticles.splice(i, 1);
+  }
+
+  if (allQuestsRewarded && random() < 0.25) {
+    const ang = random(TWO_PI);
+    rewardParticles.push({
+      x: player.x + cos(ang) * 0.6,
+      y: (player.isSwimming ? -1.2 : 0.4) + random(0, 1.2),
+      z: player.z + sin(ang) * 0.6,
+      vx: cos(ang) * 1.5,
+      vy: random(1.8, 3.8),
+      vz: sin(ang) * 1.5,
+      size: random(0.1, 0.18),
+      color: random(['#ffd166', '#4cc9f0', '#ff595e', '#70e000']),
+      life: 1.0
+    });
   }
 
   for (let i = swimRipples.length - 1; i >= 0; i--) {
@@ -1376,7 +1483,6 @@ function updateWorld(dt) {
     });
   }
 
-  // 游泳計時：超過 10 秒觸發溺斃
   if (player.isSwimming && !player.isDrowned) {
     player.swimTimer += dt;
     if (player.swimTimer >= SWIM_DROWN_SECONDS) {
@@ -1396,7 +1502,6 @@ function updateWorld(dt) {
     });
   }
 
-  // 玩家移動（溺斃中無法自行移動，等待寵物摩托車救援）
   let forwardIn = 0;
   let rightIn = 0;
   if (keysDown['w'] || keysDown['arrowup']) forwardIn += 1;
@@ -1443,7 +1548,6 @@ function updateWorld(dt) {
     player.phase = 0;
   }
 
-  // 寵物橘貓移動：溺斃救援時騎水上摩托車衝來撈人並帶回岸邊
   if (player.isDrowned && pet.rescuePhase === 'rushing') {
     const dx = player.x - pet.x;
     const dz = player.z - pet.z;
@@ -1480,7 +1584,7 @@ function updateWorld(dt) {
       pet.rescuePhase = 'idle';
       state.dialogBox = {
         title: `🚤 寵物「${pet.name}」救援成功！`,
-        text: `「${pet.name}」騎著水上摩托車把你平安救回岸邊了！下次游泳記得在 10 秒內上岸喔！`,
+        text: `「${pet.name}」騎著水上摩托車把你平安救回岸邊了！`,
         timer: 5.5
       };
     }
@@ -1501,7 +1605,6 @@ function updateWorld(dt) {
     pet.isSwimming = !isOnLand(pet.x, pet.z);
   }
 
-  // 飄浮在身後的打贏路人
   let floatOrder = 0;
   npcs.forEach(npc => {
     if (npc.defeatedFloating) {
@@ -1720,9 +1823,10 @@ function triggerInteraction() {
       player.x = target.x;
       player.z = target.z;
       player.rotY = target.rotY;
+      completeQuest(4);
       state.dialogBox = {
         title: `🪑 ${target.label}`,
-        text: "你坐上長椅休息了，再按一次「空白鍵」即可起身。",
+        text: "你坐上長椅休息了，再按一次「空白鍵」即可起身。（任務4完成）",
         timer: 3.5
       };
       return;
@@ -1744,9 +1848,10 @@ function triggerInteraction() {
       if (npc.role === 'teacher' && !player.hasSwimsuit) {
         player.hasSwimsuit = true;
         player.hasUmbrella = false;
+        completeQuest(1);
         state.dialogBox = {
           title: `🩱 收到${npc.name}給的泳衣！`,
-          text: `${npc.name}：「這套泳衣給你！走到水邊按「空白鍵」下水，但游泳超過 10 秒會溺水喔！」`,
+          text: `${npc.name}：「這套泳衣給你！走到水邊按「空白鍵」下水吧！」（任務1完成）`,
           timer: 6.5
         };
         return;
@@ -1783,19 +1888,20 @@ function triggerInteraction() {
       return;
     } else if (target.type === 'library') {
       const available = state.bookCatalog.filter(b => !state.borrowedBooks.includes(b));
+      completeQuest(4);
       if (available.length > 0) {
         const picked = random(available);
         state.borrowedBooks.push(picked);
         target.borrowed = true;
         state.dialogBox = {
           title: "📚 覺生紀念圖書館 - 借書成功！",
-          text: `你借閱了 ${picked}（目前共借閱 ${state.borrowedBooks.length} 本書）`,
+          text: `你借閱了 ${picked}（任務4完成！目前共借閱 ${state.borrowedBooks.length} 本書）`,
           timer: 6
         };
       } else {
         state.dialogBox = {
           title: "📚 覺生紀念圖書館",
-          text: "你已經把推薦書單全部借完囉！",
+          text: "你已經把推薦書單全部借完囉！（任務4完成）",
           timer: 5
         };
       }
@@ -1805,23 +1911,26 @@ function triggerInteraction() {
       b.vx = sin(player.rotY) * 9.5;
       b.vz = cos(player.rotY) * 9.5;
       b.vy = 6.5;
+      completeQuest(5);
       state.dialogBox = {
         title: `⚽ 運動場互動`,
-        text: `你用力踢/投出了${b.name}！`,
+        text: `你用力踢/投出了${b.name}！（任務5完成）`,
         timer: 2.5
       };
       return;
     } else if (target.type === 'gate') {
+      completeQuest(5);
       state.dialogBox = {
         title: "🚪 淡江大學校門",
-        text: "歡迎來到淡江大學！往北過橋可達書卷廣場與覺生紀念圖書館。",
+        text: "歡迎來到淡江大學！往北過橋可達書卷廣場與覺生紀念圖書館。（任務5完成）",
         timer: 6
       };
       return;
     } else if (target.type === 'landmark') {
+      completeQuest(5);
       state.dialogBox = {
         title: "🏛️ 書卷廣場",
-        text: "北往圖書館、東往運動場、西往教育科技系館與文館、南往校門。",
+        text: "北往圖書館、東往運動場、西往教育科技系館與文館、南往校門。（任務5完成）",
         timer: 6.5
       };
       return;
@@ -1857,10 +1966,11 @@ function triggerInteraction() {
       player.z = wPt.z;
       player.isSwimming = true;
       player.swimTimer = 0;
+      completeQuest(2);
       swimRipples.push({ x: player.x, z: player.z, r: 0.25, life: 0.9 });
       state.dialogBox = {
-        title: "🏊 下水游泳囉！",
-        text: `你跳進水裡游泳了！注意：游泳超過 ${SWIM_DROWN_SECONDS} 秒會溺斃，${pet.name}隨時準備騎水上摩托車來救你！`,
+        title: "🏊 下水游泳囉！（任務2完成）",
+        text: `你跳進水裡游泳了！注意：游泳超過 ${SWIM_DROWN_SECONDS} 秒會溺斃，${pet.name}會騎水上摩托車來救你！`,
         timer: 5
       };
       return;
@@ -1869,13 +1979,13 @@ function triggerInteraction() {
 
   state.dialogBox = {
     title: "💡 互動提示",
-    text: "靠近路人按「右鍵」自由搏擊（連點左鍵出拳）、靠近老師拿泳衣、走到水邊按「空白鍵」下水游泳！",
+    text: "照著左上角 1～5 任務格完成互動，全部完成可獲得全場特效獎勵！",
     timer: 4
   };
 }
 
 // ==========================================
-// 7. 360度環繞標示、搏擊血條、游泳計時與救援 HUD
+// 7. 360度永遠可見文字投影、左上角五格任務卡與獎勵特效 HUD
 // ==========================================
 function worldToScreen360(wx, wy, wz) {
   const b = getCameraBasis();
@@ -1894,7 +2004,11 @@ function worldToScreen360(wx, wy, wz) {
     const ang = Math.atan2(camSpaceY, camSpaceX);
     const edgeX = width * 0.5 + Math.cos(ang) * (width * 0.42);
     const edgeY = height * 0.5 - Math.sin(ang) * (height * 0.40);
-    return { x: edgeX, y: edgeY, behind: true };
+    return {
+      x: constrain(edgeX, 90, width - 90),
+      y: constrain(edgeY, 60, height - 60),
+      behind: true
+    };
   }
 
   const halfH = tanHalf * camSpaceZ;
@@ -1904,13 +2018,13 @@ function worldToScreen360(wx, wy, wz) {
   const sy = (1 - camSpaceY / halfH) * 0.5 * height;
 
   return {
-    x: constrain(sx, 70, width - 70),
-    y: constrain(sy, 40, height - 40),
+    x: constrain(sx, 90, width - 90),
+    y: constrain(sy, 60, height - 60),
     behind: false
   };
 }
 
-function drawTag(wx, wy, wz, label, bgCol = 'rgba(255,255,255,0.95)', txtCol = '#182028') {
+function drawTag(wx, wy, wz, label, bgCol = 'rgba(255,255,255,0.96)', txtCol = '#182028') {
   const s = worldToScreen360(wx, wy, wz);
   const textToShow = s.behind ? "↻ " + label : label;
 
@@ -1919,7 +2033,7 @@ function drawTag(wx, wy, wz, label, bgCol = 'rgba(255,255,255,0.95)', txtCol = '
   hud.textStyle(BOLD);
   const tw = hud.textWidth(textToShow) + 24;
   hud.rectMode(CENTER);
-  hud.stroke(20, 28, 36, 210);
+  hud.stroke(20, 28, 36, 220);
   hud.strokeWeight(2);
   hud.fill(bgCol);
   hud.rect(s.x, s.y, tw, 30, 15);
@@ -1931,15 +2045,107 @@ function drawTag(wx, wy, wz, label, bgCol = 'rgba(255,255,255,0.95)', txtCol = '
   hud.pop();
 }
 
+function drawQuestCard() {
+  const doneCnt = getCompletedQuestCount();
+  const cardW = 290;
+  const cardH = 188;
+  const x = 18;
+  const y = 18;
+
+  hud.push();
+  hud.fill(255, 255, 255, 242);
+  hud.stroke(allQuestsRewarded ? '#f2a900' : '#d5dde5');
+  hud.strokeWeight(allQuestsRewarded ? 3 : 1.5);
+  hud.rect(x, y, cardW, cardH, 16);
+
+  hud.noStroke();
+  hud.fill('#1c2530');
+  hud.textAlign(LEFT, TOP);
+  hud.textSize(16);
+  hud.textStyle(BOLD);
+  hud.text("淡江校園互動任務", x + 16, y + 14);
+
+  hud.fill('#64748b');
+  hud.textSize(12);
+  hud.textStyle(NORMAL);
+  hud.text(allQuestsRewarded ? "已解鎖五格特效獎勵！" : `完成 ${doneCnt} / 5`, x + 16, y + 36);
+
+  // 1～5 圓圈進度格（仿照參考圖左上角）
+  const startX = x + 30;
+  const circleY = y + 66;
+  const gap = 46;
+  for (let i = 0; i < quests.length; i++) {
+    const q = quests[i];
+    const cx = startX + i * gap;
+    hud.push();
+    hud.rectMode(CENTER);
+    if (q.done) {
+      hud.fill('#2e9e5b');
+      hud.noStroke();
+      hud.circle(cx, circleY, 28);
+      hud.fill('#ffffff');
+      hud.textAlign(CENTER, CENTER);
+      hud.textSize(14);
+      hud.textStyle(BOLD);
+      hud.text("✓", cx, circleY + 1);
+    } else {
+      hud.fill('#e2e8f0');
+      hud.stroke('#cbd5e1');
+      hud.strokeWeight(1.5);
+      hud.circle(cx, circleY, 28);
+      hud.noStroke();
+      hud.fill('#64748b');
+      hud.textAlign(CENTER, CENTER);
+      hud.textSize(13);
+      hud.textStyle(BOLD);
+      hud.text(String(q.id), cx, circleY + 1);
+    }
+    hud.pop();
+  }
+
+  // 目前未完成的第一個任務提示
+  const nextQuest = quests.find(q => !q.done);
+  hud.textAlign(LEFT, TOP);
+  if (nextQuest) {
+    hud.fill('#c93b2b');
+    hud.textSize(13);
+    hud.textStyle(BOLD);
+    hud.text(`目前任務：${nextQuest.title}`, x + 16, y + 92);
+
+    hud.fill('#334155');
+    hud.textSize(12);
+    hud.textStyle(NORMAL);
+    hud.text(nextQuest.hint, x + 16, y + 114);
+  } else {
+    hud.fill('#b45309');
+    hud.textSize(13);
+    hud.textStyle(BOLD);
+    hud.text("★ 五格全數完成！特效獎勵生效中 ★", x + 16, y + 94);
+    hud.fill('#334155');
+    hud.textSize(12);
+    hud.textStyle(NORMAL);
+    hud.text("角色光環與慶典粒子已啟動！", x + 16, y + 116);
+  }
+
+  const mins = Math.floor(cycleTimer / 60);
+  const secs = Math.floor(cycleTimer % 60).toString().padStart(2, '0');
+  hud.fill('#475569');
+  hud.textSize(11);
+  hud.text(`WASD移動・右鍵搏擊・空白鍵互動・${state.isNight ? '黑夜' : '白天'} ${mins}:${secs}`, x + 16, y + 148);
+  hud.text(`泳衣:${player.hasSwimsuit ? '有' : '無'}・借書:${state.borrowedBooks.length}本・跟班:${getFloatingCount()}人`, x + 16, y + 164);
+  hud.pop();
+}
+
 function drawHUD() {
   hud.clear();
 
-  drawTag(0, 5.4, 16.5, "🚪 淡江校門", 'rgba(255,248,225,0.96)', '#9e2a1c');
-  drawTag(0, 4.4, 0, "🏛️ 書卷廣場", 'rgba(255,255,255,0.96)', '#1d2b3a');
-  drawTag(0, 7.4, -24.5, "📚 覺生紀念圖書館", 'rgba(232,246,255,0.96)', '#12436b');
-  drawTag(24.5, 4.4, -3.5, "🏐 運動場", 'rgba(235,250,235,0.96)', '#1f5c2e');
-  drawTag(-23.5, 5.7, 0, "💻 教育科技系館", 'rgba(255,240,238,0.96)', '#8f2419');
-  drawTag(-23.5, 5.8, -20.2, "📖 文館", 'rgba(244,240,255,0.96)', '#3b2d6b');
+  // 360度永遠可見的地點與物件標示
+  drawTag(0, 5.4, 16.5, "① 淡江校門", 'rgba(255,248,225,0.96)', '#9e2a1c');
+  drawTag(0, 4.4, 0, "② 書卷廣場", 'rgba(255,255,255,0.96)', '#1d2b3a');
+  drawTag(0, 7.4, -24.5, "③ 覺生紀念圖書館", 'rgba(232,246,255,0.96)', '#12436b');
+  drawTag(24.5, 4.4, -3.5, "④ 運動場", 'rgba(235,250,235,0.96)', '#1f5c2e');
+  drawTag(-23.5, 5.7, 0, "⑤ 教育科技系館", 'rgba(255,240,238,0.96)', '#8f2419');
+  drawTag(-23.5, 5.8, -20.2, "⑥ 文館", 'rgba(244,240,255,0.96)', '#3b2d6b');
 
   const petLabel = pet.hasJetski ? `🚤 ${pet.name}（水上摩托車救援中！）` : `🐱 寵物：${pet.name}`;
   drawTag(pet.x, pet.isSwimming ? -0.6 : 1.15, pet.z, petLabel, 'rgba(255,236,194,0.96)', '#7a3e00');
@@ -1978,51 +2184,34 @@ function drawHUD() {
     drawTag(player.x, 2.2, player.z, player.hasSwimsuit ? "按 [空白鍵] 下水游泳" : "需先跟老師拿泳衣才能下水", '#0288d1', '#fff');
   }
 
-  const mins = Math.floor(cycleTimer / 60);
-  const secs = Math.floor(cycleTimer % 60).toString().padStart(2, '0');
-  const wMode = getWeather();
-  const weatherText = wMode === 'rain'
-    ? (player.hasUmbrella ? "🌧️ 下雨中（已撐傘）" : "🌧️ 下雨中（沒帶傘，快找傘或借傘！）")
-    : (wMode === 'mist' ? "🌫️ 微霧午後" : "☀️ 晴朗天氣");
+  // 左上角五格任務卡片
+  drawQuestCard();
 
-  hud.push();
-  hud.fill(20, 28, 36, 228);
-  hud.noStroke();
-  hud.rect(18, 18, 375, 228 + state.borrowedBooks.length * 20, 12);
-
-  hud.fill('#fff');
-  hud.textSize(16);
-  hud.textStyle(BOLD);
-  hud.text("🎓 淡江 3D 校園（搏擊＋溺斃救援＋游泳）", 34, 44);
-
-  hud.textSize(12);
-  hud.textStyle(NORMAL);
-  hud.fill('#d0d8e0');
-  hud.text("移動：WASD / 方向鍵 ｜ 滑鼠拖曳轉視角 ｜ 滾輪縮放（R重設）", 34, 68);
-  hud.text("搏擊：靠近路人按【右鍵】開戰，【連點左鍵】出拳打贏飄身後", 34, 88);
-  hud.text("互動：[空白鍵] 對話/拿泳衣/下水游泳（逾10秒溺水摩托車救）", 34, 108);
-  hud.text(`裝備：${player.hasSwimsuit ? '🩱 已拿泳衣' : '👕 未拿泳衣'} ｜ 跟班：${getFloatingCount()} 人 ｜ 寵物：🐱 ${pet.name}`, 34, 128);
-  hud.text(`時間：${state.isNight ? '🌙 黑夜（路燈/車燈亮起）' : '☀️ 白天'} ｜ 每1分切換 ${mins}:${secs}（[N]切）`, 34, 148);
-
-  hud.fill(wMode === 'rain' && !player.hasUmbrella ? '#ff7b7b' : '#9be7ff');
-  hud.text(`天氣：${weatherText}（[F] 切換晴/雨/霧）`, 34, 168);
-
-  hud.fill('#f2c230');
-  hud.textStyle(BOLD);
-  hud.text(`📖 已借閱館藏 (${state.borrowedBooks.length}/${state.bookCatalog.length})：`, 34, 192);
-  hud.textStyle(NORMAL);
-  hud.fill('#fff');
-  state.borrowedBooks.forEach((book, i) => {
-    hud.text("• " + book, 38, 212 + i * 20);
-  });
-  hud.pop();
+  // 五格全數完成時的獎勵橫幅
+  if (rewardBannerTimer > 0) {
+    hud.push();
+    const bw = min(560, width - 40);
+    const bx = width / 2 - bw / 2;
+    const by = 24;
+    hud.fill(255, 248, 214, 248);
+    hud.stroke('#f2a900');
+    hud.strokeWeight(3);
+    hud.rect(bx, by, bw, 54, 14);
+    hud.noStroke();
+    hud.fill('#9a3412');
+    hud.textAlign(CENTER, CENTER);
+    hud.textSize(16);
+    hud.textStyle(BOLD);
+    hud.text("🏆 五格任務全數完成！解鎖【淡江傳奇光環】特效獎勵！", width / 2, by + 27);
+    hud.pop();
+  }
 
   // 自由搏擊血條 HUD
   if (fightState.active && fightState.target) {
     hud.push();
     const fw = 420;
     const fx = width / 2 - fw / 2;
-    const fy = 36;
+    const fy = 88;
     hud.fill(20, 24, 32, 235);
     hud.stroke('#ff595e');
     hud.strokeWeight(3);
@@ -2035,7 +2224,6 @@ function drawHUD() {
     hud.textAlign(LEFT, TOP);
     hud.text(`🥊 自由搏擊：${fightState.target.name}（剩餘 ${fightState.timer.toFixed(1)}s）`, fx + 16, fy + 12);
 
-    // 血條底框與血量
     hud.fill(70, 75, 85);
     hud.rect(fx + 16, fy + 38, fw - 32, 18, 6);
     const hpRatio = fightState.enemyHp / fightState.enemyMaxHp;
@@ -2060,14 +2248,15 @@ function drawHUD() {
 
     hud.noStroke();
     hud.fill('#c93b2b');
+    hud.textAlign(LEFT, TOP);
     hud.textSize(15);
     hud.textStyle(BOLD);
-    hud.text(state.dialogBox.title, bx + 20, by + 30);
+    hud.text(state.dialogBox.title, bx + 20, by + 18);
 
     hud.fill('#222');
     hud.textSize(14);
     hud.textStyle(NORMAL);
-    hud.text(state.dialogBox.text, bx + 20, by + 58);
+    hud.text(state.dialogBox.text, bx + 20, by + 48);
     hud.pop();
   }
 }
